@@ -166,15 +166,37 @@
   const doc=config.document||document,win=doc.defaultView||window;
   if(doc.__stillHereMemory)return doc.__stillHereMemory;
   const frames=Array.isArray(config.frames)?config.frames.slice():[];
+  const FRAME_MS=300,TICK_MS=75,ERASE_MS=4800,noise=[];
+  let elapsed=0,errorElapsed=0;
   let overlay=null,pre=null,art=null,dialog=null,toggle=null,timer=null,index=0,state='closed',userPaused=false,visibilityPaused=false,returnFocus=null,bodyStyle=null,inertState=[];
   const editable=target=>!!(target&&target.closest&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
   const focusables=()=>overlay?[...overlay.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>!el.hidden):[];
+  function erodedFrame(amount){
+    const source=frames[index];if(amount<=0)return source;
+    if(!noise[index]){
+      const ranks=new Uint8Array(source.length),stride=source.indexOf('\n')+1;
+      for(let n=0;n<source.length;n++){
+        const x=(n%stride)>>2,y=Math.floor(n/stride)>>1;
+        let hash=Math.imul(x+1,73856093)^Math.imul(y+1,19349663)^Math.imul(index+1,83492791);
+        hash=Math.imul(hash^(hash>>>16),0x45d9f3b);hash^=hash>>>16;ranks[n]=hash&255;
+      }
+      noise[index]=ranks;
+    }
+    // A few fragments always resist erasure. Original strings are never changed.
+    const threshold=amount*251,ranks=noise[index],chars=Array.from(source);
+    for(let n=0;n<chars.length;n++)if(chars[n]!=='\n'&&chars[n]!==' '&&ranks[n]<threshold)chars[n]=' ';
+    return chars.join('');
+  }
   function renderFrame(){
     if(!pre||!frames.length)return;
-    art.textContent=frames[index];
-    sizeFrame();
+    const cycle=errorElapsed%ERASE_MS,half=ERASE_MS/2;
+    const amount=state==='error'?(cycle<=half?cycle:ERASE_MS-cycle)/half:0;
+    art.textContent=erodedFrame(amount);
+    if(pre.dataset.frame!==String(index))sizeFrame();
     pre.style.setProperty('--memory-rows',String(frames[index].split('\n').length));
     pre.dataset.frame=String(index);
+    pre.dataset.erasure=String(amount);
+    pre.dataset.memoryPhase=state==='error'?(cycle<half?'erasing':'rebuilding'):'intact';
   }
   function sizeFrame(){
     if(!pre||!art)return;
@@ -188,7 +210,11 @@
   function syncTimer(){
     stop();
     if(!overlay||userPaused||visibilityPaused||doc.hidden||frames.length<2)return;
-    timer=win.setInterval(()=>{index=(index+1)%frames.length;renderFrame()},450);
+    timer=win.setInterval(()=>{
+      elapsed+=TICK_MS;const next=Math.floor(elapsed/FRAME_MS)%frames.length;
+      if(state==='error')errorElapsed+=TICK_MS;
+      if(next!==index||state==='error'){index=next;renderFrame()}
+    },TICK_MS);
   }
   function syncToggle(){if(toggle)toggle.textContent=userPaused?'Resume images':'Pause images'}
   function setPaused(value){userPaused=value;syncToggle();syncTimer()}
@@ -210,7 +236,7 @@
     const focus=returnFocus;returnFocus=null;if(focus&&focus.isConnected)focus.focus({preventScroll:true});
   }
   function showError(){
-    state='error';
+    state='error';errorElapsed=0;renderFrame();
     dialog.setAttribute('aria-labelledby','memory-error-title');
     dialog.innerHTML='<h2 id="memory-error-title">Error</h2><p>Memory could not be cleared.</p><div class="memory-actions"><button type="button" data-memory-return>Return to exhibition</button></div>';
     dialog.querySelector('[data-memory-return]').addEventListener('click',close);
@@ -220,7 +246,7 @@
   function onVisibility(){visibilityPaused=doc.hidden;syncTimer()}
   function open(){
     if(overlay||!frames.length||(config.isEditorOpen&&config.isEditorOpen()))return;
-    state='confirm';index=0;returnFocus=doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null;bodyStyle=doc.body.getAttribute('style');
+    state='confirm';index=0;elapsed=0;errorElapsed=0;returnFocus=doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null;bodyStyle=doc.body.getAttribute('style');
     overlay=doc.createElement('div');overlay.className='memory-overlay';overlay.dataset.stillHereMemory='';
     pre=doc.createElement('pre');pre.className='memory-frame';pre.dataset.memoryFrame='';pre.setAttribute('aria-hidden','true');
     art=doc.createElement('span');art.dataset.memoryArt='';art.className='memory-art';pre.append(art);
