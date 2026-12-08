@@ -166,37 +166,44 @@
   const doc=config.document||document,win=doc.defaultView||window;
   if(doc.__stillHereMemory)return doc.__stillHereMemory;
   const frames=Array.isArray(config.frames)?config.frames.slice():[];
-  const FRAME_MS=300,TICK_MS=75,ERASE_MS=4800,noise=[];
-  let elapsed=0,errorElapsed=0;
+  const FRAME_MS=300,TICK_MS=75,counts=[],random=typeof config.random==='function'?config.random:Math.random;
+  let elapsed=0,errorElapsed=0,failures=[],nextFailure=0,damage=0;
   let overlay=null,pre=null,art=null,dialog=null,toggle=null,timer=null,index=0,state='closed',userPaused=false,visibilityPaused=false,returnFocus=null,bodyStyle=null,inertState=[];
   const editable=target=>!!(target&&target.closest&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
   const focusables=()=>overlay?[...overlay.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>!el.hidden):[];
-  function erodedFrame(amount){
-    const source=frames[index];if(amount<=0)return source;
-    if(!noise[index]){
-      const ranks=new Uint8Array(source.length),stride=source.indexOf('\n')+1;
-      for(let n=0;n<source.length;n++){
-        const x=(n%stride)>>2,y=Math.floor(n/stride)>>1;
-        let hash=Math.imul(x+1,73856093)^Math.imul(y+1,19349663)^Math.imul(index+1,83492791);
-        hash=Math.imul(hash^(hash>>>16),0x45d9f3b);hash^=hash>>>16;ranks[n]=hash&255;
+  function fragmentedFrame(){
+    const source=frames[index];damage=0;if(state!=='error')return source;
+    failures=failures.filter(point=>point.until>errorElapsed);
+    while(nextFailure<=errorElapsed){
+      const start=nextFailure;let u=random(),v=random();
+      const steps=260+Math.floor(random()*360);
+      for(let n=0;n<steps;n++){
+        u+=(random()-.5)*.017;v+=(random()-.5)*.012;
+        if(u<0)u=-u;else if(u>1)u=2-u;
+        if(v<0)v=-v;else if(v>1)v=2-v;
+        const at=start+random()*450;
+        failures.push({u,v,at,until:at+220+random()*1260});
       }
-      noise[index]=ranks;
+      nextFailure+=140+random()*440;
     }
-    // A few fragments always resist erasure. Original strings are never changed.
-    const threshold=amount*251,ranks=noise[index],chars=Array.from(source);
-    for(let n=0;n<chars.length;n++)if(chars[n]!=='\n'&&chars[n]!==' '&&ranks[n]<threshold)chars[n]=' ';
-    return chars.join('');
+    const stride=source.indexOf('\n')+1,columns=stride-1,rows=source.split('\n').length;
+    const visible=counts[index]||(counts[index]=source.replace(/\s/g,'').length),budget=Math.floor(visible*.06),chars=Array.from(source);
+    let removed=0;
+    for(const point of failures){
+      if(point.at>errorElapsed||removed>=budget)continue;
+      const n=Math.min(rows-1,Math.floor(point.v*rows))*stride+Math.min(columns-1,Math.floor(point.u*columns));
+      if(chars[n]!==' '&&chars[n]!=='\n'){chars[n]=' ';removed++}
+    }
+    damage=visible?removed/visible:0;return chars.join('');
   }
   function renderFrame(){
     if(!pre||!frames.length)return;
-    const cycle=errorElapsed%ERASE_MS,half=ERASE_MS/2;
-    const amount=state==='error'?(cycle<=half?cycle:ERASE_MS-cycle)/half:0;
-    art.textContent=erodedFrame(amount);
+    art.textContent=fragmentedFrame();
     if(pre.dataset.frame!==String(index))sizeFrame();
     pre.style.setProperty('--memory-rows',String(frames[index].split('\n').length));
     pre.dataset.frame=String(index);
-    pre.dataset.erasure=String(amount);
-    pre.dataset.memoryPhase=state==='error'?(cycle<half?'erasing':'rebuilding'):'intact';
+    pre.dataset.erasure=String(damage);
+    pre.dataset.memoryPhase=state==='error'?'struggling':'intact';
   }
   function sizeFrame(){
     if(!pre||!art)return;
@@ -230,13 +237,14 @@
   function close(){
     if(!overlay)return;
     stop();doc.removeEventListener('visibilitychange',onVisibility);win.removeEventListener('resize',sizeFrame);
+    failures=[];damage=0;
     const old=overlay;overlay=null;pre=null;art=null;dialog=null;toggle=null;state='closed';old.remove();
     setBackgroundInert(false);
     if(bodyStyle===null)doc.body.removeAttribute('style');else doc.body.setAttribute('style',bodyStyle);
     const focus=returnFocus;returnFocus=null;if(focus&&focus.isConnected)focus.focus({preventScroll:true});
   }
   function showError(){
-    state='error';errorElapsed=0;renderFrame();
+    state='error';errorElapsed=0;failures=[];nextFailure=120+random()*220;renderFrame();
     dialog.setAttribute('aria-labelledby','memory-error-title');
     dialog.innerHTML='<h2 id="memory-error-title">Error</h2><p>Memory could not be cleared.</p><div class="memory-actions"><button type="button" data-memory-return>Return to exhibition</button></div>';
     dialog.querySelector('[data-memory-return]').addEventListener('click',close);
@@ -246,7 +254,7 @@
   function onVisibility(){visibilityPaused=doc.hidden;syncTimer()}
   function open(){
     if(overlay||!frames.length||(config.isEditorOpen&&config.isEditorOpen()))return;
-    state='confirm';index=0;elapsed=0;errorElapsed=0;returnFocus=doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null;bodyStyle=doc.body.getAttribute('style');
+    state='confirm';index=0;elapsed=0;errorElapsed=0;failures=[];damage=0;returnFocus=doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null;bodyStyle=doc.body.getAttribute('style');
     overlay=doc.createElement('div');overlay.className='memory-overlay';overlay.dataset.stillHereMemory='';
     pre=doc.createElement('pre');pre.className='memory-frame';pre.dataset.memoryFrame='';pre.setAttribute('aria-hidden','true');
     art=doc.createElement('span');art.dataset.memoryArt='';art.className='memory-art';pre.append(art);
