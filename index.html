@@ -166,8 +166,8 @@
   const doc=config.document||document,win=doc.defaultView||window;
   if(doc.__stillHereMemory)return doc.__stillHereMemory;
   const frames=Array.isArray(config.frames)?config.frames.slice():[];
-  const FRAME_MS=300,TICK_MS=75,counts=[],random=typeof config.random==='function'?config.random:Math.random;
-  let elapsed=0,errorElapsed=0,failures=[],nextFailure=0,damage=0;
+  const TICK_MS=25,FRAGMENT_MS=75,counts=[],random=typeof config.random==='function'?config.random:Math.random;
+  let elapsed=0,frameDuration=0,errorElapsed=0,failures=[],nextFailure=0,damage=0;
   let overlay=null,pre=null,art=null,dialog=null,toggle=null,timer=null,index=0,state='closed',userPaused=false,visibilityPaused=false,returnFocus=null,bodyStyle=null,inertState=[];
   const editable=target=>!!(target&&target.closest&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
   const focusables=()=>overlay?[...overlay.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>!el.hidden):[];
@@ -214,13 +214,15 @@
     pre.style.fontSize=`${size}px`;
   }
   function stop(){if(timer!==null){win.clearInterval(timer);timer=null}}
+  function nextFrameDuration(){return 200+Math.floor(random()*3)*TICK_MS}
   function syncTimer(){
     stop();
     if(!overlay||userPaused||visibilityPaused||doc.hidden||frames.length<2)return;
     timer=win.setInterval(()=>{
-      elapsed+=TICK_MS;const next=Math.floor(elapsed/FRAME_MS)%frames.length;
+      elapsed+=TICK_MS;const changed=elapsed>=frameDuration;
+      if(changed){elapsed-=frameDuration;index=(index+1)%frames.length;frameDuration=nextFrameDuration()}
       if(state==='error')errorElapsed+=TICK_MS;
-      if(next!==index||state==='error'){index=next;renderFrame()}
+      if(changed||(state==='error'&&errorElapsed%FRAGMENT_MS===0))renderFrame();
     },TICK_MS);
   }
   function syncToggle(){if(toggle)toggle.textContent=userPaused?'Resume images':'Pause images'}
@@ -254,7 +256,7 @@
   function onVisibility(){visibilityPaused=doc.hidden;syncTimer()}
   function open(){
     if(overlay||!frames.length||(config.isEditorOpen&&config.isEditorOpen()))return;
-    state='confirm';index=0;elapsed=0;errorElapsed=0;failures=[];damage=0;returnFocus=doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null;bodyStyle=doc.body.getAttribute('style');
+    state='confirm';index=0;elapsed=0;frameDuration=nextFrameDuration();errorElapsed=0;failures=[];damage=0;returnFocus=doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null;bodyStyle=doc.body.getAttribute('style');
     overlay=doc.createElement('div');overlay.className='memory-overlay';overlay.dataset.stillHereMemory='';
     pre=doc.createElement('pre');pre.className='memory-frame';pre.dataset.memoryFrame='';pre.setAttribute('aria-hidden','true');
     art=doc.createElement('span');art.dataset.memoryArt='';art.className='memory-art';pre.append(art);
